@@ -13,14 +13,14 @@
 
 3. Create two nodes for `cluster0`
 
-       terraform apply -var 'nodes={"dn1":"ams3","fc2":"sfo3"}'
-       # -> dn1.dp.nethserver.net
-       # -> fc2.dp.nethserver.net
+       terraform apply -var 'nodes={"rl1":"ams3","dn2":"sfo3"}'
+       # -> rl1.dp.nethserver.net
+       # -> dn2.dp.nethserver.net
 
 4. Add another node to it:
 
-       terraform apply -var 'nodes={"dn1":"ams3","fc2":"sfo3","fc3":"lon1"}'
-       # -> fc3.dp.nethserver.net
+       terraform apply -var 'nodes={"rl1":"ams3","dn2":"sfo3","rl3":"lon1"}'
+       # -> rl3.dp.nethserver.net
 
 5. Destroy the cluster
 
@@ -30,35 +30,54 @@ To work with multiple cluster instances just add more Terraform
 workspaces. E.g.:
 
     terraform workspace new cluster1
-    terraform apply -var 'nodes={"fc5":"ams3","fc6":"sfo3","fc7":"sgp1"}'
+    terraform apply -var 'nodes={"rl5":"ams3","rl6":"sfo3","dn7":"sgp1"}'
     terraform workspace select cluster0
-    terraform destroy -var 'nodes={"dn1":"ams3","fc2":"sfo3"}'
+    terraform destroy -var 'nodes={"rl1":"ams3","dn2":"sfo3"}'
+
+Nodes of the same region share a VPC private network, named after the
+workspace and the region.
 
 ## The `nodes` variable
 
 The `nodes` variable is a map. Each item represents a cluster node.
 
-- The item _key_ selects the OS type. Specify it followed by a number:
+- The item _key_ is the node host name: an OS prefix followed by a
+  number. The prefix selects the OS image:
 
-  * `dn` is for Debian 11
-  * `cs` is for CentOS Stream 9
+  * `rl` is for Rocky Linux 9 (NS8)
+  * `al` is for AlmaLinux 9 (NS8)
+  * `dn` is for Debian 13 (NS8)
+  * `cs` is for CentOS Stream 9 (NS8)
   * `nscom` is for NethServer 7 Community
   * `nsent` is for NethServer 7 Enterprise
+
+  The NS8 prefixes run the NS8 install script through
+  `cloud-init-ns8.yml`. The NethServer 7 prefixes use
+  `cloud-init-ns7.yml`, which ignores the NS8 install, SSH port,
+  kernel and my.nethesis.it options described below.
 
 - The item _value_ selects the VPS region. Refer to `doctl compute region list` output for
   a list of valid region codes.
 
+The node FQDN is `<key>.<domain>`, with an `A` DNS record created in the
+`domain` zone.
+
 ## Install alternative images
 
-Set `install_url` to download an alternative install script. For instance
+Set `install_url` to download an alternative install script (default is
+`install.sh` from the ns8-core `main` branch). For instance
 
-    terraform apply -var nodes='{"cs1":"ams3"}' -var install_url=http://myinstall.io/ns8-install.sh
+    terraform apply -var nodes='{"rl1":"ams3"}' -var install_url=http://myinstall.io/ns8-install.sh
 
 If the resource is not found, install is skipped
 
-Set `install_args` to a space-separated list of image URLs. Those image override the default ones, for instance:
+Set `install_args` to a space-separated list of image URLs (default
+`ghcr.io/nethserver/core:latest`). Those image override the default ones, for instance:
 
-    terraform apply -var nodes='{"cs1":"ams3"}' -var install_args="ghcr.io/nethserver/core:newfeature ghcr.io/nethserver/traefik:newfeature"
+    terraform apply -var nodes='{"rl1":"ams3"}' -var install_args="ghcr.io/nethserver/core:newfeature ghcr.io/nethserver/traefik:newfeature"
+
+Set `testing_modules=true` to enable the testing versions in the
+repository configuration.
 
 ## Droplet size
 
@@ -68,10 +87,16 @@ with `doctl compute size list`.
 
     terraform apply -var nodes='{"rl1":"ams3"}' -var dropletsz=s-2vcpu-4gb
 
+## Additional volume
+
+Each node gets an additional XFS volume of `volumesz` GiB (default `2`).
+Set `volumesz=0` to skip the volume.
+
 ## Enable swap space
 
-Set the `swapsz` variable to a positive integer to configure disk swap
-memory. One unit corresponds to one "Mebibyte" (1024*1024 bytes).
+The `swapsz` variable sets the size of a disk swap file (default `4000`).
+One unit corresponds to one "Mebibyte" (1024*1024 bytes). Set it to `0`
+to disable swap.
 
 ## Kernel updates
 
@@ -83,10 +108,36 @@ reboot occurs.
 
     terraform apply -var nodes='{"rl1":"ams3"}' -var kernel_update=false
 
+## SSH access and root password
+
+The `sshkeys` are DigitalOcean SSH key names, authorized for `root` and
+`cloud-user`. They are also copied to `/etc/nethserver/skel/.ssh`, so NS8
+module users get them too.
+
+Set `sshport` to expose SSH on another public port (default `22`): a
+firewalld redirect forwards it to port 22, and port 22 is closed.
+
+The root password is `root_password`, or a random one if empty. Read the
+random password with:
+
+    terraform output -raw root_password
+
 ## Acme staging environment
 
 Set `acme_staging=false` to disable the ACME staging environment and use
 the production one.
+
+## DNS aliases
+
+Set `cnames` to a list of names: for each node a `CNAME` record named
+after each item plus the node number points to the node FQDN. For
+example `cnames=["webtop"]` with node `rl1` creates
+`webtop1.<domain>` -> `rl1.<domain>`.
+
+## DigitalOcean API rate limit
+
+`do_requests_per_second` throttles the DigitalOcean API calls (default
+`10`; `0` disables throttling) to avoid rate limit errors.
 
 ## Create the cluster and register it on my.nethesis.it
 
