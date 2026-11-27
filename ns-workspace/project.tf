@@ -96,7 +96,7 @@ variable "my_token" {
 variable "my_url" {
   description = "my.nethesis.it base URL"
   type        = string
-  default     = "https://beta.my.nethesis.it"
+  default     = "https://my.nethesis.it"
 }
 
 variable "my_organization_id" {
